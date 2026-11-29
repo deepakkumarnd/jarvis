@@ -26,5 +26,6 @@ export default defineConfig({
       '/api': { target: 'http://localhost:8001', changeOrigin: false },
       '/up': { target: 'http://localhost:8001', changeOrigin: false },
     },
+    allowedHosts: ['jarvis.local']
   },
 })
