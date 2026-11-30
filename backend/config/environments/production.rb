@@ -22,12 +22,14 @@ Rails.application.configure do
   # development's so the two environments never delete each other's files (see config/storage.yml).
   config.active_storage.service = :production
 
-  # nginx terminates TLS and proxies to Puma on 127.0.0.1 (see deploy/).
-  config.assume_ssl = true
+  # nginx terminates TLS and proxies to Puma on 127.0.0.1 (see deploy/). RAILS_SSL=false serves
+  # plain HTTP instead (the local Docker setup in compose.yaml, reachable only from this machine).
+  ssl = ENV.fetch("RAILS_SSL", "true") != "false"
+  config.assume_ssl = ssl
 
   # Force all access to the app over SSL and use secure cookies. nginx sends the
   # Strict-Transport-Security header for every response, so Rails doesn't add its own.
-  config.force_ssl = true
+  config.force_ssl = ssl
   config.ssl_options = { hsts: false, redirect: { exclude: ->(request) { request.path.in?(%w[ /up /metrics ]) } } }
 
   # Log to STDOUT with the current request id as a default log tag.

@@ -1,0 +1,40 @@
+# Run Jarvis in production mode with Docker:  docker compose up -d --build
+# Then open http://jarvis.local (frontend, port 80). The Rails backend is on http://jarvis.local:81
+# (API, /up health check and /metrics for Prometheus).
+#
+# - Data (SQLite databases and encrypted document files) lives in JARVIS_DATA on this machine,
+#   default ~/jarvis-data, mounted at /rails/storage in the container.
+# - backend/config/master.key is mounted read-only; it unlocks the encryption keys.
+# - Plain HTTP, published on 127.0.0.1 only, so it isn't reachable from other machines
+#   (/etc/hosts maps jarvis.local to 127.0.0.1).
+name: jarvis
+
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      RAILS_SSL: "false"
+      APP_HOSTS: "localhost 127.0.0.1 jarvis.local api"
+      SOLID_QUEUE_IN_PUMA: "1"
+      RAILS_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:${JARVIS_API_PORT:-81}:80"
+    volumes:
+      - ${JARVIS_DATA:-${HOME}/jarvis-data}:/rails/storage
+      - ./backend/config/master.key:/rails/config/master.key:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:80/up"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${JARVIS_PORT:-80}:80"
+    depends_on:
+      api:
+        condition: service_healthy
