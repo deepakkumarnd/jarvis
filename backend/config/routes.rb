@@ -5,6 +5,9 @@ Rails.application.routes.draw do
   # uptime monitors and the dashboard (which also reads the system metrics it returns).
   get "up" => "health#show", as: :health_check
 
+  # Prometheus scrape endpoint (request counts and latencies per route); see MetricsController.
+  get "metrics" => "metrics#show", as: :metrics
+
   # All endpoints consumed by the frontend live under /api (proxied by Vite in development)
   namespace :api do
     resource :session, only: %i[ show create destroy ]
