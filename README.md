@@ -209,6 +209,128 @@ Production keeps its own database and document files, separate from development'
 developing with `bin/dev` (ports 8000/8001) without touching production. Uploads stream through nginx
 without being spooled to disk, and decrypted downloads are never written to nginx's temporary files.
 
+## Run production with Docker (macOS)
+
+On a Mac, production runs in Docker Desktop with `compose.yaml` and starts at login through a
+launchd service. It uses plain HTTP and is reachable only from this machine.
+
+| | |
+|---|---|
+| **Frontend** | http://jarvis.local (port 80): nginx serves the built React app and proxies `/api` and `/up` to Rails |
+| **Backend** | http://jarvis.local:81: Rails directly (API, `/up`, `/metrics`) |
+| **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
+
+```
+Browser → web container: nginx :80 ──/api, /up──→ api container: Thruster → Puma (1 process, 3 threads) → Rails
+                                                   └─ Solid Queue (jobs) runs inside Puma
+```
+
+`/etc/hosts` must map `jarvis.local` to `127.0.0.1`. Both ports are published on `127.0.0.1` only.
+`backend/config/master.key` is mounted read-only to unlock the encryption keys; there's no separate
+production credentials file, so don't create one (see [Data and encryption](#data-and-encryption)).
+Sign in on port 80: the session cookie belongs to the address it was set on.
+
+> If your shell aliases `docker` to `sudo docker`, call Docker Desktop's CLI directly:
+> `~/.docker/bin/docker compose …` (the examples below write `docker compose`).
+
+### First time
+
+1. Put the production data in `~/jarvis-data`, or set `JARVIS_DATA` to another folder. An empty
+   folder works too: the database is created on first start, then create your account with
+   `docker compose exec api bin/rails auth:create_user`.
+2. From the repo root, build and start:
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+3. Open http://jarvis.local and sign in.
+
+Change the ports with `JARVIS_PORT` (frontend) and `JARVIS_API_PORT` (backend).
+
+### Start at login (launchd)
+
+`bin/start-service.sh` waits for Docker Desktop (opening it if needed), runs `docker compose up -d`,
+then stays in the foreground streaming the container logs, so launchd restarts everything if the
+containers stop. When launchd stops the service, it stops the containers.
+
+Install it as `~/Library/LaunchAgents/com.deepsnapster.jarvis.plist` (adjust the paths to your clone):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.deepsnapster.jarvis</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/you/Work/jarvis/bin/start-service.sh</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/you/Work/jarvis</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/you/Work/jarvis/log/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/you/Work/jarvis/log/launchd.err.log</string>
+</dict>
+</plist>
+```
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.deepsnapster.jarvis.plist   # load it
+launchctl kickstart -k gui/$(id -u)/com.deepsnapster.jarvis                             # restart it
+launchctl bootout gui/$(id -u)/com.deepsnapster.jarvis                                  # stop and unload it
+```
+
+Turn on *Start Docker Desktop when you sign in* (Docker Desktop → Settings → General), or let the
+script open it. The service starts production, not the dev server; run `bin/dev` yourself when you
+need it (ports 8000/8001 don't clash).
+
+### Update after code changes
+
+From the repo root:
+
+```sh
+docker compose up -d --build        # both images
+docker compose up -d --build api    # backend only
+docker compose up -d --build web    # frontend only
+```
+
+This rebuilds only what changed (gems and packages are reinstalled only when their lockfiles change)
+and recreates only the containers whose image changed. Pending migrations run automatically when the
+api container starts (`db:prepare`), and your data in `~/jarvis-data` is never touched. The launchd
+service doesn't need a restart: if its log stream ends when a container is recreated, launchd simply
+reruns the script. Restarting the service alone (`launchctl kickstart -k …`) does **not** rebuild, so
+it won't pick up code changes.
+
+### Day to day
+
+| Task | Command |
+|---|---|
+| Status | `docker compose ps` (both `Up`, api `healthy`) |
+| Logs | `docker compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
+| Health | `curl -s http://jarvis.local:81/up` |
+| Rails console | `docker compose exec api bin/rails console` |
+| Stop / start | `docker compose stop` / `docker compose up -d` |
+
+### Back up
+
+SQLite runs in WAL mode, so copy the data only while the app is stopped, and before updates whose
+migrations change data:
+
+```sh
+docker compose stop
+cp -a ~/jarvis-data ~/jarvis-data.bak-$(date +%F)
+docker compose up -d
+```
+
+Back up `backend/config/master.key` too: without it, the data can't be decrypted.
+
 ## Data and encryption
 
 - **Database and files** live in `backend/storage/` (SQLite plus Active Storage blobs; production uses
@@ -248,6 +370,58 @@ them in production by sending `X-Health-Token` matching the `HEALTH_METRICS_TOKE
 variable. Metrics are read from `/proc` and `/sys`, so they're Linux-only; elsewhere those sections
 are `null`.
 
+## Metrics (Prometheus)
+
+`GET /metrics` serves metrics in the Prometheus text format. nginx doesn't proxy it, so scrape Rails
+directly from the same machine: `http://jarvis.local:81/metrics` with Docker, or
+`http://127.0.0.1:<port>/metrics` with the systemd setup. Set `METRICS_TOKEN` to also require
+`Authorization: Bearer <token>` (Prometheus' `authorization` scrape option); generate one with
+`openssl rand -hex 32`.
+
+| Metric | What it measures |
+|---|---|
+| `http_server_requests_total{code, method, path}` | Requests handled, by status code, method and route |
+| `http_server_request_duration_seconds{method, path}` | Request latency histogram |
+| `http_server_exceptions_total{exception}` | Unhandled exceptions, by class |
+| `solid_queue_jobs{state, queue}` | Background jobs that are ready, scheduled, claimed (running), failed or blocked |
+| `solid_queue_oldest_ready_job_age_seconds` | How long the oldest ready job has waited for a worker |
+| `solid_queue_processes{kind}` | Solid Queue processes (worker, dispatcher, scheduler, supervisor) with a recent heartbeat |
+
+- **`path`** is the Rails route pattern (e.g. `/api/notes/:id(.:format)`), not the raw URL; requests
+  that match no route share `unmatched`, so scanners can't create unbounded series.
+- **Request metrics** are kept in memory in the Puma process: they reset when the app restarts
+  (use `rate()`/`increase()`), and they assume one Puma process. With `WEB_CONCURRENCY` above 1,
+  switch to `Prometheus::Client::DataStores::DirectFileStore` (see
+  `backend/config/initializers/prometheus.rb`).
+- **Queue metrics** are read from Solid Queue's database on every scrape, so they're accurate across
+  processes. They're only reported where Solid Queue runs jobs (production); if the queue database
+  fails, `/metrics` still serves the request metrics. Job execution time per job class isn't measured.
+
+Example scrape config (`prometheus.yml`):
+
+```yaml
+scrape_configs:
+  - job_name: jarvis
+    static_configs:
+      - targets: ["jarvis.local:81"]
+    # With METRICS_TOKEN set:
+    # authorization: { type: Bearer, credentials_file: /etc/prometheus/jarvis_metrics_token }
+```
+
+Example alerting rules (a rules file listed under `rule_files`):
+
+```yaml
+groups:
+  - name: jarvis
+    rules:
+      - alert: JarvisJobsStuck
+        expr: solid_queue_oldest_ready_job_age_seconds > 300
+      - alert: JarvisJobWorkerDown
+        expr: absent(solid_queue_processes{kind="worker"})  # a dead worker reports no series at all
+      - alert: JarvisJobsFailing
+        expr: sum(solid_queue_jobs{state="failed"}) > 0
+```
+
 ## API
 
 All endpoints are under `/api`, return JSON and require a session cookie, except `POST /api/session`.
@@ -263,6 +437,7 @@ Lists are paginated with `?page=` (50 per page) and return `{ data, meta }`.
 | Documents | `/api/documents` (multipart upload, `?q=` search), `POST`/`DELETE /api/documents/:id/files`, `GET …/files/:id/download[?disposition=inline]` |
 | Credentials | `/api/credential_groups` (`?q=` search), `/api/credential_groups/:id/credentials`, `GET …/credentials/:id/secret` |
 | Health | `GET /up` (outside `/api`) |
+| Metrics | `GET /metrics` (outside `/api`, Prometheus format; see [Metrics](#metrics-prometheus)) |
 
 ## Development
 
