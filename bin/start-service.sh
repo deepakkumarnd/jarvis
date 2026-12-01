@@ -6,7 +6,8 @@
 # foreground streaming their logs to launchd's log files. If the containers stop, this script
 # exits and launchd starts it again; when launchd stops the service, the containers are stopped.
 #
-# Frontend: http://jarvis.local (port 80). Backend: http://jarvis.local:81.
+# Ports come from .env in the repo root (see .env.example): JARVIS_PORT (frontend) and
+# JARVIS_API_PORT (backend).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +20,15 @@ DOCKER="$HOME/.docker/bin/docker"
 DOCKER_WAIT_SECONDS=180
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [jarvis] $*"; }
+
+if [[ ! -f "$ROOT/.env" ]]; then
+  log "Missing $ROOT/.env; create it with: cp .env.example .env"
+  exit 1
+fi
+set -a
+# shellcheck source=/dev/null
+source "$ROOT/.env"
+set +a
 
 if [[ ! -x "$DOCKER" ]]; then
   log "Docker CLI not found at $DOCKER. Is Docker Desktop installed?"
@@ -46,7 +56,7 @@ if ! "$DOCKER" compose up -d; then
   log "docker compose up failed; exiting so launchd retries"
   exit 1
 fi
-log "Running: frontend http://jarvis.local, backend http://jarvis.local:81"
+log "Running: frontend http://jarvis.local:${JARVIS_PORT}, backend http://jarvis.local:${JARVIS_API_PORT}"
 
 stop() {
   log "Stopping containers"
