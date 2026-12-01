@@ -221,8 +221,8 @@ launchd service. It uses plain HTTP and is reachable only from this machine.
 | **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
 
 ```
-Browser → web container: nginx :8000 (container :80) ──/api, /up──→ api container: Thruster → Puma (1 process, 3 threads) → Rails
-                                                   └─ Solid Queue (jobs) runs inside Puma
+Browser → web container: nginx :8000 ──/api, /up──→ api container: Thruster :8001 → Puma (1 process, 3 threads) → Rails
+                                                                                    └─ Solid Queue (jobs) runs inside Puma
 ```
 
 `/etc/hosts` must map `jarvis.local` to `127.0.0.1`. Both ports are published on `127.0.0.1` only.

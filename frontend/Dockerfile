@@ -10,6 +10,7 @@ COPY . .
 RUN bun run build
 
 FROM docker.io/library/nginx:1.29-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# The nginx image renders templates/*.template into conf.d/ with envsubst at start
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY nginx-proxy.inc /etc/nginx/conf.d/proxy.inc
 COPY --from=build /app/dist /usr/share/nginx/html
