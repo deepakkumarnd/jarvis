@@ -1,2 +1,2 @@
-api: cd backend && bin/rails server -p 8001
+api: cd backend && bin/rails server -p 3001
 web: cd frontend && bun run dev

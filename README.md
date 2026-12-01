@@ -132,8 +132,8 @@ sign in, before the account is set up, and while settings load.
 
 | Directory | Stack | Dev port |
 |---|---|---|
-| `backend/` | Rails 8 (API-only), Ruby 4.0.6, SQLite, Active Storage, RSpec | 8001 |
-| `frontend/` | React 19 + Vite + TypeScript, Bun, Tailwind CSS v4, shadcn/ui, TanStack Query, React Router | 8000 |
+| `backend/` | Rails 8 (API-only), Ruby 4.0.6, SQLite, Active Storage, RSpec | 3001 |
+| `frontend/` | React 19 + Vite + TypeScript, Bun, Tailwind CSS v4, shadcn/ui, TanStack Query, React Router | 3000 |
 
 ## Getting started
 
@@ -166,7 +166,7 @@ bin/rails auth:sign_out_everywhere
 bin/dev
 ```
 
-Starts both apps via `Procfile.dev` (installs `foreman` on first run). Open http://localhost:8000 and
+Starts both apps via `Procfile.dev` (installs `foreman` on first run). Open http://localhost:3000 and
 sign in.
 
 ## Deploy on your home network (nginx + HTTPS)
@@ -206,7 +206,7 @@ Devices reach the app at `https://<hostname>.local` via mDNS (Avahi), or by IP.
 | Production data | `backend/storage/production*.sqlite3` and `backend/storage/production_files/` |
 
 Production keeps its own database and document files, separate from development's, so you can keep
-developing with `bin/dev` (ports 8000/8001) without touching production. Uploads stream through nginx
+developing with `bin/dev` (ports 3000/3001) without touching production. Uploads stream through nginx
 without being spooled to disk, and decrypted downloads are never written to nginx's temporary files.
 
 ## Run production with Docker (macOS)
@@ -216,19 +216,19 @@ launchd service. It uses plain HTTP and is reachable only from this machine.
 
 | | |
 |---|---|
-| **Frontend** | http://jarvis.local (port 80): nginx serves the built React app and proxies `/api` and `/up` to Rails |
-| **Backend** | http://jarvis.local:81: Rails directly (API, `/up`, `/metrics`) |
+| **Frontend** | http://jarvis.local:8000 (`JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
+| **Backend** | http://jarvis.local:8001 (`JARVIS_API_PORT`): Rails directly (API, `/up`, `/metrics`) |
 | **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
 
 ```
-Browser → web container: nginx :80 ──/api, /up──→ api container: Thruster → Puma (1 process, 3 threads) → Rails
+Browser → web container: nginx :8000 (container :80) ──/api, /up──→ api container: Thruster → Puma (1 process, 3 threads) → Rails
                                                    └─ Solid Queue (jobs) runs inside Puma
 ```
 
 `/etc/hosts` must map `jarvis.local` to `127.0.0.1`. Both ports are published on `127.0.0.1` only.
 `backend/config/master.key` is mounted read-only to unlock the encryption keys; there's no separate
 production credentials file, so don't create one (see [Data and encryption](#data-and-encryption)).
-Sign in on port 80: the session cookie belongs to the address it was set on.
+Sign in on port 8000: the session cookie belongs to the address it was set on.
 
 > If your shell aliases `docker` to `sudo docker`, call Docker Desktop's CLI directly:
 > `~/.docker/bin/docker compose …` (the examples below write `docker compose`).
@@ -238,15 +238,18 @@ Sign in on port 80: the session cookie belongs to the address it was set on.
 1. Put the production data in `~/jarvis-data`, or set `JARVIS_DATA` to another folder. An empty
    folder works too: the database is created on first start, then create your account with
    `docker compose exec api bin/rails auth:create_user`.
-2. From the repo root, build and start:
+2. From the repo root, create your settings file, then build and start:
 
    ```sh
+   cp .env.example .env
    docker compose up -d --build
    ```
 
-3. Open http://jarvis.local and sign in.
+3. Open http://jarvis.local:8000 and sign in.
 
-Change the ports with `JARVIS_PORT` (frontend) and `JARVIS_API_PORT` (backend).
+Ports come from `.env` (gitignored): `JARVIS_PORT` for the frontend and `JARVIS_API_PORT` for the
+backend, 8000 and 8001 in `.env.example`. Compose and `bin/start-service.sh` refuse to start without
+them. After changing a port, run `docker compose up -d` to recreate the containers.
 
 ### Start at login (launchd)
 
@@ -289,7 +292,7 @@ launchctl bootout gui/$(id -u)/com.deepsnapster.jarvis                          
 
 Turn on *Start Docker Desktop when you sign in* (Docker Desktop → Settings → General), or let the
 script open it. The service starts production, not the dev server; run `bin/dev` yourself when you
-need it (ports 8000/8001 don't clash).
+need it (ports 3000/3001, so they don't clash with production's 8000/8001).
 
 ### Update after code changes
 
@@ -314,7 +317,7 @@ it won't pick up code changes.
 |---|---|
 | Status | `docker compose ps` (both `Up`, api `healthy`) |
 | Logs | `docker compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
-| Health | `curl -s http://jarvis.local:81/up` |
+| Health | `curl -s http://jarvis.local:8001/up` |
 | Rails console | `docker compose exec api bin/rails console` |
 | Stop / start | `docker compose stop` / `docker compose up -d` |
 
@@ -373,7 +376,7 @@ are `null`.
 ## Metrics (Prometheus)
 
 `GET /metrics` serves metrics in the Prometheus text format. nginx doesn't proxy it, so scrape Rails
-directly from the same machine: `http://jarvis.local:81/metrics` with Docker, or
+directly from the same machine: `http://jarvis.local:8001/metrics` with Docker, or
 `http://127.0.0.1:<port>/metrics` with the systemd setup. Set `METRICS_TOKEN` to also require
 `Authorization: Bearer <token>` (Prometheus' `authorization` scrape option); generate one with
 `openssl rand -hex 32`.
@@ -403,7 +406,7 @@ Example scrape config (`prometheus.yml`):
 scrape_configs:
   - job_name: jarvis
     static_configs:
-      - targets: ["jarvis.local:81"]
+      - targets: ["jarvis.local:8001"]
     # With METRICS_TOKEN set:
     # authorization: { type: Bearer, credentials_file: /etc/prometheus/jarvis_metrics_token }
 ```
