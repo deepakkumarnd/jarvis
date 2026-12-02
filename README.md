@@ -216,12 +216,12 @@ launchd service. It uses plain HTTP and is reachable only from this machine.
 
 | | |
 |---|---|
-| **Frontend** | http://jarvis.local:8000 (`JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
-| **Backend** | http://jarvis.local:8001 (`JARVIS_API_PORT`): Rails directly (API, `/up`, `/metrics`) |
+| **Frontend** | http://jarvis.local:8000 (`DOCKER_JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
+| **Backend** | http://jarvis.local:8001 (`DOCKER_JARVIS_PORT` + 1): Rails directly (API, `/up`, `/metrics`) |
 | **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
 
 ```
-Browser → web container: nginx :8000 ──/api, /up──→ api container: Thruster :8001 → Puma (1 process, 3 threads) → Rails
+Browser → web container: nginx :80 ──/api, /up──→ api container: Thruster :81 → Puma (1 process, 3 threads) → Rails
                                                                                     └─ Solid Queue (jobs) runs inside Puma
 ```
 
@@ -230,30 +230,38 @@ Browser → web container: nginx :8000 ──/api, /up──→ api container: T
 production credentials file, so don't create one (see [Data and encryption](#data-and-encryption)).
 Sign in on port 8000: the session cookie belongs to the address it was set on.
 
-> If your shell aliases `docker` to `sudo docker`, call Docker Desktop's CLI directly:
-> `~/.docker/bin/docker compose …` (the examples below write `docker compose`).
+> `bin/compose` runs the `docker` on your `PATH`, so a shell alias such as `docker` → `sudo docker`
+> doesn't affect it. To use another CLI, set `DOCKER`, e.g. `DOCKER=~/.docker/bin/docker bin/compose ps`.
 
 ### First time
 
 1. Put the production data in `~/jarvis-data`, or set `JARVIS_DATA` to another folder. An empty
    folder works too: the database is created on first start, then create your account with
-   `docker compose exec api bin/rails auth:create_user`.
+   `bin/compose exec api bin/rails auth:create_user`.
 2. From the repo root, create your settings file, then build and start:
 
    ```sh
    cp .env.example .env
-   docker compose up -d --build
+   bin/compose up -d --build
    ```
 
 3. Open http://jarvis.local:8000 and sign in.
 
-Ports come from `.env` (gitignored): `JARVIS_PORT` for the frontend and `JARVIS_API_PORT` for the
-backend, 8000 and 8001 in `.env.example`. Compose and `bin/start-service.sh` refuse to start without
-them. After changing a port, run `docker compose up -d` to recreate the containers.
+Ports come from `.env` (gitignored), and the backend always uses the frontend's port + 1:
+
+| Variable | `.env.example` | Meaning |
+|---|---|---|
+| `JARVIS_PORT` | 80 | Port inside the containers: nginx on 80, Thruster (Rails) on 81 |
+| `DOCKER_JARVIS_PORT` | 8000 | Port published on `127.0.0.1`: 8000 → web:80, 8001 → api:81 |
+
+Compose can't do arithmetic, so run it through `bin/compose`, which reads `.env`, exports the
+backend ports (`JARVIS_API_PORT`, `DOCKER_JARVIS_API_PORT`) and passes its arguments to
+`docker compose`. Plain `docker compose` refuses to start without them. After changing a port, run
+`bin/compose up -d` to recreate the containers.
 
 ### Start at login (launchd)
 
-`bin/start-service.sh` waits for Docker Desktop (opening it if needed), runs `docker compose up -d`,
+`bin/start-service.sh` waits for Docker Desktop (opening it if needed), runs `bin/compose up -d`,
 then stays in the foreground streaming the container logs, so launchd restarts everything if the
 containers stop. When launchd stops the service, it stops the containers.
 
@@ -299,9 +307,9 @@ need it (ports 3000/3001, so they don't clash with production's 8000/8001).
 From the repo root:
 
 ```sh
-docker compose up -d --build        # both images
-docker compose up -d --build api    # backend only
-docker compose up -d --build web    # frontend only
+bin/compose up -d --build        # both images
+bin/compose up -d --build api    # backend only
+bin/compose up -d --build web    # frontend only
 ```
 
 This rebuilds only what changed (gems and packages are reinstalled only when their lockfiles change)
@@ -315,11 +323,11 @@ it won't pick up code changes.
 
 | Task | Command |
 |---|---|
-| Status | `docker compose ps` (both `Up`, api `healthy`) |
-| Logs | `docker compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
+| Status | `bin/compose ps` (both `Up`, api `healthy`) |
+| Logs | `bin/compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
 | Health | `curl -s http://jarvis.local:8001/up` |
-| Rails console | `docker compose exec api bin/rails console` |
-| Stop / start | `docker compose stop` / `docker compose up -d` |
+| Rails console | `bin/compose exec api bin/rails console` |
+| Stop / start | `bin/compose stop` / `bin/compose up -d` |
 
 ### Back up
 
@@ -327,9 +335,9 @@ SQLite runs in WAL mode, so copy the data only while the app is stopped, and bef
 migrations change data:
 
 ```sh
-docker compose stop
+bin/compose stop
 cp -a ~/jarvis-data ~/jarvis-data.bak-$(date +%F)
-docker compose up -d
+bin/compose up -d
 ```
 
 Back up `backend/config/master.key` too: without it, the data can't be decrypted.

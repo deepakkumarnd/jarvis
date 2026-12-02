@@ -1,8 +1,9 @@
-# Run Jarvis in production mode with Docker:  cp .env.example .env && docker compose up -d --build
-# Then open http://jarvis.local:$JARVIS_PORT (frontend). The Rails backend is on http://jarvis.local:$JARVIS_API_PORT
-# (API, /up health check and /metrics for Prometheus).
+# Run Jarvis in production mode with Docker:  cp .env.example .env && bin/compose up -d --build
+# Then open http://jarvis.local:$DOCKER_JARVIS_PORT (frontend). The Rails backend is on
+# http://jarvis.local:$DOCKER_JARVIS_API_PORT (API, /up health check and /metrics for Prometheus).
 #
-# - Ports and other settings come from .env (see .env.example), which Compose reads automatically.
+# - Ports and other settings come from .env (see .env.example). Run Compose through bin/compose:
+#   it derives the backend ports (JARVIS_API_PORT, DOCKER_JARVIS_API_PORT) as the frontend ports + 1.
 # - Data (SQLite databases and encrypted document files) lives in JARVIS_DATA on this machine,
 #   default ~/jarvis-data, mounted at /rails/storage in the container.
 # - backend/config/master.key is mounted read-only; it unlocks the encryption keys.
@@ -19,10 +20,10 @@ services:
       APP_HOSTS: "localhost 127.0.0.1 jarvis.local api"
       SOLID_QUEUE_IN_PUMA: "1"
       RAILS_LOG_LEVEL: info
-      # Thruster listens on HTTP_PORT, so the container port matches the published host port
-      HTTP_PORT: ${JARVIS_API_PORT}
+      # Thruster listens on HTTP_PORT
+      HTTP_PORT: ${JARVIS_API_PORT:?run Compose through bin/compose}
     ports:
-      - "127.0.0.1:${JARVIS_API_PORT:?set JARVIS_API_PORT in .env (see .env.example)}:${JARVIS_API_PORT}"
+      - "127.0.0.1:${DOCKER_JARVIS_API_PORT:?run Compose through bin/compose}:${JARVIS_API_PORT}"
     volumes:
       - ${JARVIS_DATA:-${HOME}/jarvis-data}:/rails/storage
       - ./backend/config/master.key:/rails/config/master.key:ro
@@ -38,10 +39,10 @@ services:
     restart: unless-stopped
     environment:
       # Substituted into nginx.conf (an nginx image template) at container start
-      JARVIS_PORT: ${JARVIS_PORT}
-      JARVIS_API_PORT: ${JARVIS_API_PORT}
+      JARVIS_PORT: ${JARVIS_PORT:?set JARVIS_PORT in .env (see .env.example)}
+      JARVIS_API_PORT: ${JARVIS_API_PORT:?run Compose through bin/compose}
     ports:
-      - "127.0.0.1:${JARVIS_PORT:?set JARVIS_PORT in .env (see .env.example)}:${JARVIS_PORT}"
+      - "127.0.0.1:${DOCKER_JARVIS_PORT:?set DOCKER_JARVIS_PORT in .env (see .env.example)}:${JARVIS_PORT}"
     depends_on:
       api:
         condition: service_healthy

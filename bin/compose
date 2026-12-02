@@ -1,0 +1,33 @@
+#!/bin/bash
+# Runs `docker compose` for the Docker production setup with the ports from .env (see .env.example).
+# Usage: bin/compose up -d --build, bin/compose ps, bin/compose logs -f api, ...
+#
+# .env sets the frontend ports; the backend uses the next port up on both sides:
+#   JARVIS_PORT         port the frontend container listens on  -> JARVIS_API_PORT = JARVIS_PORT + 1
+#   DOCKER_JARVIS_PORT  host port it's published on (127.0.0.1) -> DOCKER_JARVIS_API_PORT = DOCKER_JARVIS_PORT + 1
+# Compose can't do arithmetic, so this script works out the backend ports and exports them.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+if [[ ! -f .env ]]; then
+  echo "Missing $ROOT/.env; create it with: cp .env.example .env" >&2
+  exit 1
+fi
+set -a
+# shellcheck source=/dev/null
+source .env
+set +a
+
+for var in JARVIS_PORT DOCKER_JARVIS_PORT; do
+  if [[ ! "${!var:-}" =~ ^[0-9]+$ ]]; then
+    echo "Set $var to a port number in .env (see .env.example)" >&2
+    exit 1
+  fi
+done
+
+export JARVIS_API_PORT=$((JARVIS_PORT + 1))
+export DOCKER_JARVIS_API_PORT=$((DOCKER_JARVIS_PORT + 1))
+
+exec "${DOCKER:-docker}" compose "$@"

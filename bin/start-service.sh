@@ -6,8 +6,8 @@
 # foreground streaming their logs to launchd's log files. If the containers stop, this script
 # exits and launchd starts it again; when launchd stops the service, the containers are stopped.
 #
-# Ports come from .env in the repo root (see .env.example): JARVIS_PORT (frontend) and
-# JARVIS_API_PORT (backend).
+# Ports come from .env in the repo root (see .env.example); Compose runs through bin/compose,
+# which derives the backend ports from them.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +16,7 @@ cd "$ROOT"
 # launchd provides a minimal PATH; Docker Desktop's CLI, compose plugin and credential helpers
 # live in ~/.docker/bin
 export PATH="$HOME/.docker/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-DOCKER="$HOME/.docker/bin/docker"
+export DOCKER="$HOME/.docker/bin/docker"   # also used by bin/compose
 DOCKER_WAIT_SECONDS=180
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [jarvis] $*"; }
@@ -52,22 +52,22 @@ fi
 
 log "Starting containers"
 # Builds the images only when they don't exist yet; run `docker compose up -d --build` after code changes
-if ! "$DOCKER" compose up -d; then
+if ! "$ROOT/bin/compose" up -d; then
   log "docker compose up failed; exiting so launchd retries"
   exit 1
 fi
-log "Running: frontend http://jarvis.local:${JARVIS_PORT}, backend http://jarvis.local:${JARVIS_API_PORT}"
+log "Running: frontend http://jarvis.local:${DOCKER_JARVIS_PORT}, backend http://jarvis.local:$((DOCKER_JARVIS_PORT + 1))"
 
 stop() {
   log "Stopping containers"
-  "$DOCKER" compose stop
+  "$ROOT/bin/compose" stop
   exit 0
 }
 trap stop TERM INT
 
 # Stream logs in the background so the TERM trap runs as soon as launchd sends it.
 # `logs -f` returns once the containers stop; the script then exits and launchd restarts it.
-"$DOCKER" compose logs -f --since 1s &
+"$ROOT/bin/compose" logs -f --since 1s &
 wait $!
 log "Containers stopped; exiting so launchd restarts the service"
 exit 1
