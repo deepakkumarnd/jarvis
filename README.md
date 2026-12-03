@@ -216,8 +216,8 @@ launchd service. It uses plain HTTP and is reachable only from this machine.
 
 | | |
 |---|---|
-| **Frontend** | http://jarvis.local:8000 (`DOCKER_JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
-| **Backend** | http://jarvis.local:8001 (`DOCKER_JARVIS_PORT` + 1): Rails directly (API, `/up`, `/metrics`) |
+| **Frontend** | http://jarvis.local:800 (`DOCKER_JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
+| **Backend** | http://jarvis.local:801 (`DOCKER_JARVIS_PORT` + 1): Rails directly (API, `/up`, `/metrics`) |
 | **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
 
 ```
@@ -228,7 +228,7 @@ Browser → web container: nginx :80 ──/api, /up──→ api container: Thr
 `/etc/hosts` must map `jarvis.local` to `127.0.0.1`. Both ports are published on `127.0.0.1` only.
 `backend/config/master.key` is mounted read-only to unlock the encryption keys; there's no separate
 production credentials file, so don't create one (see [Data and encryption](#data-and-encryption)).
-Sign in on port 8000: the session cookie belongs to the address it was set on.
+Sign in on port 800: the session cookie belongs to the address it was set on.
 
 > `bin/compose` runs the `docker` on your `PATH`, so a shell alias such as `docker` → `sudo docker`
 > doesn't affect it. To use another CLI, set `DOCKER`, e.g. `DOCKER=~/.docker/bin/docker bin/compose ps`.
@@ -245,14 +245,14 @@ Sign in on port 8000: the session cookie belongs to the address it was set on.
    bin/compose up -d --build
    ```
 
-3. Open http://jarvis.local:8000 and sign in.
+3. Open http://jarvis.local:800 and sign in.
 
 Ports come from `.env` (gitignored), and the backend always uses the frontend's port + 1:
 
 | Variable | `.env.example` | Meaning |
 |---|---|---|
 | `JARVIS_PORT` | 80 | Port inside the containers: nginx on 80, Thruster (Rails) on 81 |
-| `DOCKER_JARVIS_PORT` | 8000 | Port published on `127.0.0.1`: 8000 → web:80, 8001 → api:81 |
+| `DOCKER_JARVIS_PORT` | 800 | Port published on `127.0.0.1`: 800 → web:80, 801 → api:81 |
 
 Compose can't do arithmetic, so run it through `bin/compose`, which reads `.env`, exports the
 backend ports (`JARVIS_API_PORT`, `DOCKER_JARVIS_API_PORT`) and passes its arguments to
@@ -300,7 +300,7 @@ launchctl bootout gui/$(id -u)/com.deepsnapster.jarvis                          
 
 Turn on *Start Docker Desktop when you sign in* (Docker Desktop → Settings → General), or let the
 script open it. The service starts production, not the dev server; run `bin/dev` yourself when you
-need it (ports 3000/3001, so they don't clash with production's 8000/8001).
+need it (ports 3000/3001, so they don't clash with production's 800/801).
 
 ### Update after code changes
 
@@ -325,7 +325,7 @@ it won't pick up code changes.
 |---|---|
 | Status | `bin/compose ps` (both `Up`, api `healthy`) |
 | Logs | `bin/compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
-| Health | `curl -s http://jarvis.local:8001/up` |
+| Health | `curl -s http://jarvis.local:801/up` |
 | Rails console | `bin/compose exec api bin/rails console` |
 | Stop / start | `bin/compose stop` / `bin/compose up -d` |
 
@@ -384,7 +384,7 @@ are `null`.
 ## Metrics (Prometheus)
 
 `GET /metrics` serves metrics in the Prometheus text format. nginx doesn't proxy it, so scrape Rails
-directly from the same machine: `http://jarvis.local:8001/metrics` with Docker, or
+directly from the same machine: `http://jarvis.local:801/metrics` with Docker, or
 `http://127.0.0.1:<port>/metrics` with the systemd setup. Set `METRICS_TOKEN` to also require
 `Authorization: Bearer <token>` (Prometheus' `authorization` scrape option); generate one with
 `openssl rand -hex 32`.
@@ -414,7 +414,7 @@ Example scrape config (`prometheus.yml`):
 scrape_configs:
   - job_name: jarvis
     static_configs:
-      - targets: ["jarvis.local:8001"]
+      - targets: ["jarvis.local:801"]
     # With METRICS_TOKEN set:
     # authorization: { type: Bearer, credentials_file: /etc/prometheus/jarvis_metrics_token }
 ```
