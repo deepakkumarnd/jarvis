@@ -5,6 +5,9 @@
 .env.*
 !.env.example
 
+# HTTPS certificate and key for the Docker setup (bin/cert)
+certs/
+
 # OS / editor
 .DS_Store
 .idea/

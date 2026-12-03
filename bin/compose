@@ -6,6 +6,9 @@
 #   JARVIS_PORT         port the frontend container listens on  -> JARVIS_API_PORT = JARVIS_PORT + 1
 #   DOCKER_JARVIS_PORT  host port it's published on (127.0.0.1) -> DOCKER_JARVIS_API_PORT = DOCKER_JARVIS_PORT + 1
 # Compose can't do arithmetic, so this script works out the backend ports and exports them.
+# It also fills in defaults for JARVIS_CERTS (certificate folder, certs/), JARVIS_BIND_ADDRESS
+# (127.0.0.1) and JARVIS_HOSTS, and for `up` checks the certificate exists and covers JARVIS_HOSTS,
+# and that METRICS_TOKEN is set when the ports are reachable from the network.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,5 +32,34 @@ done
 
 export JARVIS_API_PORT=$((JARVIS_PORT + 1))
 export DOCKER_JARVIS_API_PORT=$((DOCKER_JARVIS_PORT + 1))
+
+# HTTPS certificate served by the web container (made by bin/cert)
+export JARVIS_CERTS="${JARVIS_CERTS:-$ROOT/certs}"
+export JARVIS_BIND_ADDRESS="${JARVIS_BIND_ADDRESS:-127.0.0.1}"
+export JARVIS_HOSTS="${JARVIS_HOSTS:-jarvis.local localhost 127.0.0.1}"
+
+if [[ "${1:-}" == "up" ]]; then
+  for file in jarvis.crt jarvis.key; do
+    if [[ ! -f "$JARVIS_CERTS/$file" ]]; then
+      echo "Missing $JARVIS_CERTS/$file; create the HTTPS certificate with: bin/cert" >&2
+      exit 1
+    fi
+  done
+
+  # Names Rails answers to but the certificate doesn't cover would get a browser warning
+  san="$(openssl x509 -in "$JARVIS_CERTS/jarvis.crt" -noout -text | grep -A1 'Subject Alternative Name' | tail -1)"
+  for host in $JARVIS_HOSTS; do
+    if [[ ! ", $san," =~ [:\ ]"$host," ]]; then
+      echo "Warning: $host (JARVIS_HOSTS) isn't on the certificate; re-run bin/cert" >&2
+    fi
+  done
+
+  # /metrics has no login; on the network it must require a token
+  if [[ "$JARVIS_BIND_ADDRESS" != "127.0.0.1" && -z "${METRICS_TOKEN:-}" ]]; then
+    echo "JARVIS_BIND_ADDRESS=$JARVIS_BIND_ADDRESS makes the backend reachable from the network;" >&2
+    echo "set METRICS_TOKEN in .env to protect /metrics (generate one with: openssl rand -hex 32)" >&2
+    exit 1
+  fi
+fi
 
 exec "${DOCKER:-docker}" compose "$@"

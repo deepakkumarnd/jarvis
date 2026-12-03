@@ -56,7 +56,7 @@ if ! "$ROOT/bin/compose" up -d; then
   log "docker compose up failed; exiting so launchd retries"
   exit 1
 fi
-log "Running: frontend http://jarvis.local:${DOCKER_JARVIS_PORT}, backend http://jarvis.local:$((DOCKER_JARVIS_PORT + 1))"
+log "Running: frontend https://jarvis.local:${DOCKER_JARVIS_PORT}, backend https://jarvis.local:$((DOCKER_JARVIS_PORT + 1))"
 
 stop() {
   log "Stopping containers"

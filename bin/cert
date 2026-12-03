@@ -1,0 +1,51 @@
+#!/bin/bash
+# Issues the HTTPS certificate for the Docker production setup (compose.yaml) from your local
+# mkcert certificate authority. nginx in the web container serves it.
+# Usage: bin/cert            (names: JARVIS_HOSTS from .env, plus ::1)
+#        SERVER_NAMES="jarvis.local 192.168.1.48" bin/cert
+#
+# Writes jarvis.crt and jarvis.key to JARVIS_CERTS (default: certs/ in the repo, gitignored).
+# Re-run it to add names or renew (mkcert certificates last about 2 years), then restart the
+# web container: bin/compose restart web
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source .env
+  set +a
+fi
+
+CERTS="${JARVIS_CERTS:-$ROOT/certs}"
+SERVER_NAMES="${SERVER_NAMES:-${JARVIS_HOSTS:-jarvis.local localhost 127.0.0.1} ::1}"
+
+if ! command -v mkcert >/dev/null; then
+  echo "mkcert isn't installed: brew install mkcert nss" >&2
+  exit 1
+fi
+
+# Creates the local CA if needed and trusts it on this machine (no-op when already trusted)
+mkcert -install
+
+mkdir -p "$CERTS"
+# shellcheck disable=SC2086  # SERVER_NAMES is a space-separated list
+mkcert -cert-file "$CERTS/jarvis.crt" -key-file "$CERTS/jarvis.key" $SERVER_NAMES
+chmod 600 "$CERTS/jarvis.key"
+
+echo
+echo "Certificate for: $SERVER_NAMES"
+echo "  $CERTS/jarvis.crt"
+echo "  $CERTS/jarvis.key"
+echo "Start or restart the containers to use it: bin/compose up -d && bin/compose restart web"
+echo
+echo "Other devices must trust your certificate authority once: install"
+echo "  $(mkcert -CAROOT)/rootCA.pem"
+echo "as a trusted root certificate (never share rootCA-key.pem):"
+echo "  - iPhone/iPad: AirDrop or email it, install the profile in Settings, then turn it on in"
+echo "    Settings → General → About → Certificate Trust Settings"
+echo "  - Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate"
+echo "  - Another Mac: open it in Keychain Access (System keychain), set Trust → Always Trust"
+echo "  - Windows: certmgr.msc → Trusted Root Certification Authorities → Import"
