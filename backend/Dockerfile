@@ -69,6 +69,6 @@ COPY --chown=rails:rails --from=build /rails /rails
 # Entrypoint prepares the database.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]
 
-# Start server via Thruster by default, this can be overwritten at runtime
-EXPOSE 81
+# Start server via Thruster by default, this can be overwritten at runtime. Thruster listens on
+# HTTP_PORT, set by compose.yaml from .env, so there's no fixed port to EXPOSE.
 CMD ["./bin/thrust", "./bin/rails", "server"]
