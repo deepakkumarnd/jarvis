@@ -1,15 +1,15 @@
 # Run Jarvis in production mode with Docker:  cp .env.example .env && bin/cert && bin/compose up -d --build
-# Then open https://jarvis.local:$DOCKER_JARVIS_PORT (the app). The Rails backend is on
-# https://jarvis.local:$DOCKER_JARVIS_API_PORT (API, /up health check and /metrics for Prometheus).
+# Then open https://jarvis.local:$DOCKER_JARVIS_PORT (the app). The Rails backend is on the same port
+# under its own name: https://$JARVIS_API_HOST:$DOCKER_JARVIS_PORT (API, /up and /metrics).
 #
 # - Ports and other settings come from .env (see .env.example). Run Compose through bin/compose:
-#   it derives the backend ports (JARVIS_API_PORT, DOCKER_JARVIS_API_PORT) as the frontend ports + 1.
+#   it derives the port Rails listens on inside the api container (JARVIS_API_PORT = JARVIS_PORT + 1).
 # - Data (SQLite databases and encrypted document files) lives in JARVIS_DATA on this machine,
 #   default ~/jarvis-data, mounted at /rails/storage in the container.
 # - backend/config/master.key is mounted read-only; it unlocks the encryption keys.
-# - Both ports are HTTPS: nginx in the web container serves the mkcert certificate made by bin/cert
-#   (mounted from JARVIS_CERTS, default certs/) and proxies to Rails over Docker's internal network.
-#   The api container publishes no port of its own.
+# - HTTPS only: nginx in the web container serves the mkcert certificate made by bin/cert (mounted
+#   from JARVIS_CERTS, default certs/), picks the app or the backend by host name, and proxies to
+#   Rails over Docker's internal network. The api container publishes no port of its own.
 # - JARVIS_BIND_ADDRESS sets who can connect: 0.0.0.0 = other devices on the network,
 #   127.0.0.1 = this machine only. JARVIS_HOSTS lists the names and IPs the app answers to.
 name: jarvis
@@ -21,14 +21,17 @@ services:
     environment:
       # nginx terminates HTTPS, so Rails assumes SSL (secure cookies, https:// origin checks)
       RAILS_SSL: "true"
-      APP_HOSTS: "${JARVIS_HOSTS:?run Compose through bin/compose} api"
-      # Required by bin/compose when the ports are reachable from the network (see .env.example)
+      APP_HOSTS: "${JARVIS_HOSTS:?run Compose through bin/compose} ${JARVIS_API_HOST:?run Compose through bin/compose} api"
+      # Required by bin/compose when the port is reachable from the network (see .env.example)
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       HEALTH_METRICS_TOKEN: ${HEALTH_METRICS_TOKEN:-}
       SOLID_QUEUE_IN_PUMA: "1"
       RAILS_LOG_LEVEL: info
-      # Thruster listens on HTTP_PORT
+      # Thruster listens on HTTP_PORT and forwards to Puma on 127.0.0.1:3000, so Puma can't be
+      # reached from outside this container. `rails server` takes its address from BINDING and
+      # passes it to Puma, overriding config/puma.rb (so BIND_HOST has no effect here).
       HTTP_PORT: ${JARVIS_API_PORT:?run Compose through bin/compose}
+      BINDING: 127.0.0.1
     volumes:
       - ${JARVIS_DATA:-${HOME}/jarvis-data}:/rails/storage
       - ./backend/config/master.key:/rails/config/master.key:ro
@@ -46,9 +49,9 @@ services:
       # Substituted into nginx.conf (an nginx image template) at container start
       JARVIS_PORT: ${JARVIS_PORT:?set JARVIS_PORT in .env (see .env.example)}
       JARVIS_API_PORT: ${JARVIS_API_PORT:?run Compose through bin/compose}
+      JARVIS_API_HOST: ${JARVIS_API_HOST}
     ports:
       - "${JARVIS_BIND_ADDRESS:?run Compose through bin/compose}:${DOCKER_JARVIS_PORT:?set DOCKER_JARVIS_PORT in .env (see .env.example)}:${JARVIS_PORT}"
-      - "${JARVIS_BIND_ADDRESS}:${DOCKER_JARVIS_API_PORT:?run Compose through bin/compose}:${JARVIS_API_PORT}"
     volumes:
       - ${JARVIS_CERTS:?run Compose through bin/compose}:/etc/nginx/certs:ro
     depends_on:

@@ -212,33 +212,41 @@ without being spooled to disk, and decrypted downloads are never written to ngin
 ## Run production with Docker (macOS)
 
 On a Mac, production runs in Docker Desktop with `compose.yaml` and starts at login through a
-launchd service. Both ports are served over HTTPS with a [mkcert](https://github.com/FiloSottile/mkcert)
-certificate, and can be opened to other devices on your network (`JARVIS_BIND_ADDRESS`).
+launchd service. One port serves both the app and the backend over HTTPS, with a
+[mkcert](https://github.com/FiloSottile/mkcert) certificate, and can be opened to other devices on
+your network (`JARVIS_BIND_ADDRESS`).
 
 | | |
 |---|---|
 | **App** | https://jarvis.local:800 (`DOCKER_JARVIS_PORT`): nginx serves the built React app and proxies `/api` and `/up` to Rails |
-| **Backend** | https://jarvis.local:801 (`DOCKER_JARVIS_PORT` + 1): nginx proxies everything to Rails (API, `/up`, `/metrics`) |
+| **Backend** | https://api.jarvis.local:800 (`JARVIS_API_HOST`, same port): nginx proxies everything to Rails (API, `/up`, `/metrics`) |
 | **Certificate** | `certs/jarvis.{crt,key}` (`JARVIS_CERTS`, gitignored), made by `bin/cert`, mounted into the web container |
 | **Data** | `~/jarvis-data`, mounted at `/rails/storage` (`production*.sqlite3` and `production_files/`) |
 
 ```
-             ┌─ web container: nginx (TLS ends here) ─────────┐
-:800 ─HTTPS→ │ :443  React app; /api, /up ───────────┐        │
-:801 ─HTTPS→ │ :444  everything ─────────────────────┤        │
-             └───────────────────────────────────────┼────────┘
-                                             plain HTTP (Docker network)
-                                                     ↓
-             api container: Thruster :444 → Puma (1 process, 3 threads) → Rails
-                                                         └─ Solid Queue (jobs) runs inside Puma
+                   ┌─ web container: nginx :443 (TLS ends here) ───────┐
+:800 ─HTTPS→       │ api.jarvis.local  everything ─────────────┐       │
+                   │ any other name    React app; /api, /up ───┤       │
+                   └───────────────────────────────────────────┼───────┘
+                                                 plain HTTP (Docker network)
+                                                               ↓
+                   api container: Thruster :444 → Puma 127.0.0.1:3000 (1 process, 3 threads) → Rails
+                                                               └─ Solid Queue (jobs) runs inside Puma
 ```
 
-Only the web container publishes ports; Rails is reachable only through nginx. On this Mac,
-`/etc/hosts` must map `jarvis.local` to `127.0.0.1`.
+Only the web container publishes a port, and Puma listens only inside the api container
+(`BINDING=127.0.0.1`), so Rails is reachable only through nginx and Thruster. On this Mac,
+`/etc/hosts` must map `jarvis.local` and `api.jarvis.local` to `127.0.0.1` (other devices can't look
+these names up; they use the Mac's `.local` name or IP, which reach the app):
+
+```sh
+sudo sh -c 'printf "127.0.0.1\tapi.jarvis.local\n::1\tapi.jarvis.local\n" >> /etc/hosts'
+```
+
 `backend/config/master.key` is mounted read-only to unlock the encryption keys; there's no separate
 production credentials file, so don't create one (see [Data and encryption](#data-and-encryption)).
-Sign in on port 800: the session cookie belongs to the address it was set on. Plain-HTTP requests to
-either port are redirected to `https://`.
+Sign in on port 800: the session cookie belongs to the address it was set on. Plain-HTTP requests
+are redirected to `https://`.
 
 > `bin/compose` runs the `docker` on your `PATH`, so a shell alias such as `docker` → `sudo docker`
 > doesn't affect it. To use another CLI, set `DOCKER`, e.g. `DOCKER=~/.docker/bin/docker bin/compose ps`.
@@ -257,20 +265,21 @@ either port are redirected to `https://`.
    ```
 
    `bin/cert` trusts your mkcert certificate authority on this Mac (a no-op if it already is) and
-   issues a certificate for `JARVIS_HOSTS` plus `::1`. Re-run it after changing `JARVIS_HOSTS` or to
-   renew (about every 2 years), then `bin/compose restart web`. `bin/compose up` refuses to start
-   without the certificate, and warns about `JARVIS_HOSTS` names the certificate doesn't cover.
+   issues a certificate for `JARVIS_HOSTS`, `JARVIS_API_HOST` and `::1`. Re-run it after changing
+   those names or to renew (about every 2 years), then `bin/compose restart web`. `bin/compose up`
+   refuses to start without the certificate, and warns about names the certificate doesn't cover.
 
 3. Open https://jarvis.local:800 and sign in.
 
-Settings come from `.env` (gitignored), and the backend always uses the app's port + 1:
+Settings come from `.env` (gitignored):
 
 | Variable | `.env.example` | Meaning |
 |---|---|---|
-| `JARVIS_PORT` | 443 | Ports nginx listens on inside the web container: 443 (app) and 444 (backend); Thruster (Rails) also uses 444 in the api container |
-| `DOCKER_JARVIS_PORT` | 800 | Published ports: 800 → web:443, 801 → web:444. Set it to 443 for https://jarvis.local with no port |
+| `JARVIS_PORT` | 443 | Port nginx listens on inside the web container, for both names. Thruster (Rails) listens on the next port up (444) in the api container |
+| `DOCKER_JARVIS_PORT` | 800 | Published port (800 → web:443) for both the app and the backend. Set it to 443 for https://jarvis.local and https://api.jarvis.local with no port |
 | `JARVIS_BIND_ADDRESS` | 127.0.0.1 | `127.0.0.1`: this Mac only. `0.0.0.0`: other devices on your network too (needs `METRICS_TOKEN`) |
 | `JARVIS_HOSTS` | `jarvis.local localhost 127.0.0.1` | Names and IPs the app answers to (Rails `APP_HOSTS`) and the certificate covers |
+| `JARVIS_API_HOST` | `api.jarvis.local` | Name the backend answers to; everything else gets the app. On the certificate and in Rails' `APP_HOSTS` |
 | `METRICS_TOKEN` | empty | Bearer token for `/metrics`; required unless `JARVIS_BIND_ADDRESS` is `127.0.0.1` |
 | `JARVIS_CERTS` | `certs/` | Folder holding `jarvis.crt` and `jarvis.key` (made by `bin/cert`) |
 
@@ -282,7 +291,9 @@ Settings come from `.env` (gitignored), and the backend always uses the app's po
 2. Run `bin/cert`, then `bin/compose up -d`.
 3. On each device, trust your CA once: install `$(mkcert -CAROOT)/rootCA.pem` as a trusted root
    certificate (`bin/cert` prints per-platform steps). Never share `rootCA-key.pem`.
-4. Open `https://my-mac.local:800`, or `https://<LAN IP>:800`.
+4. Open `https://my-mac.local:800`, or `https://<LAN IP>:800`. Those names reach the app;
+   `api.jarvis.local` resolves only on this Mac (see the `--resolve` example under
+   [Metrics](#metrics-prometheus) to reach the backend from another machine).
 
 If macOS asks whether Docker may accept incoming connections, allow it. If your router gives the
 Mac a new IP, update `JARVIS_HOSTS` and re-run `bin/cert`, or use the `.local` name. Docker Desktop
@@ -290,9 +301,9 @@ hides client addresses, so Rails sees every request as coming from Docker's gate
 the app show that address, and the sign-in rate limit is shared by all devices.
 
 Compose can't do arithmetic, so run it through `bin/compose`, which reads `.env`, exports the
-backend ports (`JARVIS_API_PORT`, `DOCKER_JARVIS_API_PORT`) and passes its arguments to
-`docker compose`. Plain `docker compose` refuses to start without them. After changing a port, run
-`bin/compose up -d` to recreate the containers.
+port Rails listens on inside its container (`JARVIS_API_PORT` = `JARVIS_PORT` + 1) and passes its
+arguments to `docker compose`. Plain `docker compose` refuses to start without it. After changing a
+port, run `bin/compose up -d` to recreate the containers.
 
 ### Start at login (launchd)
 
@@ -335,7 +346,7 @@ launchctl bootout gui/$(id -u)/com.deepsnapster.jarvis                          
 
 Turn on *Start Docker Desktop when you sign in* (Docker Desktop → Settings → General), or let the
 script open it. The service starts production, not the dev server; run `bin/dev` yourself when you
-need it (ports 3000/3001, so they don't clash with production's 800/801).
+need it (ports 3000/3001, so they don't clash with production's 800).
 
 ### Update after code changes
 
@@ -360,7 +371,7 @@ it won't pick up code changes.
 |---|---|
 | Status | `bin/compose ps` (both `Up`, api `healthy`) |
 | Logs | `bin/compose logs -f api` (or `web`); service log: `log/launchd.out.log` |
-| Health | `curl -s https://jarvis.local:801/up` |
+| Health | `curl -s https://api.jarvis.local:800/up` |
 | Rails console | `bin/compose exec api bin/rails console` |
 | Stop / start | `bin/compose stop` / `bin/compose up -d` |
 
@@ -418,9 +429,9 @@ are `null`.
 
 ## Metrics (Prometheus)
 
-`GET /metrics` serves metrics in the Prometheus text format. With Docker, scrape the backend port:
-`https://jarvis.local:801/metrics` (the scraper needs `rootCA.pem` to trust the certificate, and
-`METRICS_TOKEN` is required when the ports are open to the network). With the systemd setup, nginx
+`GET /metrics` serves metrics in the Prometheus text format. With Docker, scrape the backend:
+`https://api.jarvis.local:800/metrics` (the scraper needs `rootCA.pem` to trust the certificate, and
+`METRICS_TOKEN` is required when the port is open to the network). With the systemd setup, nginx
 doesn't proxy it, so scrape Rails from the same machine: `http://127.0.0.1:<port>/metrics`.
 Setting `METRICS_TOKEN` requires `Authorization: Bearer <token>` (Prometheus' `authorization`
 scrape option); generate one with `openssl rand -hex 32`.
@@ -428,14 +439,16 @@ scrape option); generate one with `openssl rand -hex 32`.
 Check it with curl from the repo root (it reads the token from `.env`):
 
 ```sh
-curl -H "Authorization: Bearer $(grep '^METRICS_TOKEN=' .env | cut -d= -f2)" https://jarvis.local:801/metrics
+curl -H "Authorization: Bearer $(grep '^METRICS_TOKEN=' .env | cut -d= -f2)" https://api.jarvis.local:800/metrics
 ```
 
 macOS's built-in curl trusts the mkcert CA through the system keychain. Elsewhere (another device,
-or Homebrew's curl), pass the CA certificate; copy only `rootCA.pem`, never `rootCA-key.pem`:
+or Homebrew's curl), pass the CA certificate; copy only `rootCA.pem`, never `rootCA-key.pem`.
+`api.jarvis.local` only resolves on this Mac, so from another machine tell curl the Mac's address:
 
 ```sh
-curl --cacert rootCA.pem -H "Authorization: Bearer <token>" https://<mac-name>.local:801/metrics
+curl --cacert rootCA.pem --resolve api.jarvis.local:800:<mac-ip> \
+     -H "Authorization: Bearer <token>" https://api.jarvis.local:800/metrics
 ```
 
 Without the token the response is `401`. Avoid `-k`/`--insecure`: it skips checking that you're
@@ -466,7 +479,7 @@ Example scrape config (`prometheus.yml`):
 scrape_configs:
   - job_name: jarvis
     static_configs:
-      - targets: ["jarvis.local:801"]
+      - targets: ["api.jarvis.local:800"]
     scheme: https
     tls_config: { ca_file: /path/to/rootCA.pem }   # $(mkcert -CAROOT)/rootCA.pem
     # With METRICS_TOKEN set:

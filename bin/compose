@@ -2,13 +2,15 @@
 # Runs `docker compose` for the Docker production setup with the ports from .env (see .env.example).
 # Usage: bin/compose up -d --build, bin/compose ps, bin/compose logs -f api, ...
 #
-# .env sets the frontend ports; the backend uses the next port up on both sides:
-#   JARVIS_PORT         port the frontend container listens on  -> JARVIS_API_PORT = JARVIS_PORT + 1
-#   DOCKER_JARVIS_PORT  host port it's published on (127.0.0.1) -> DOCKER_JARVIS_API_PORT = DOCKER_JARVIS_PORT + 1
-# Compose can't do arithmetic, so this script works out the backend ports and exports them.
+# .env sets the ports:
+#   JARVIS_PORT         port nginx listens on in the web container -> JARVIS_API_PORT = JARVIS_PORT + 1,
+#                       the port Rails (Thruster) listens on in the api container
+#   DOCKER_JARVIS_PORT  port published on JARVIS_BIND_ADDRESS (app and backend share it, by host name)
+# Compose can't do arithmetic, so this script works out JARVIS_API_PORT and exports it.
 # It also fills in defaults for JARVIS_CERTS (certificate folder, certs/), JARVIS_BIND_ADDRESS
-# (127.0.0.1) and JARVIS_HOSTS, and for `up` checks the certificate exists and covers JARVIS_HOSTS,
-# and that METRICS_TOKEN is set when the ports are reachable from the network.
+# (127.0.0.1), JARVIS_HOSTS and JARVIS_API_HOST (api.jarvis.local), and for `up` checks the
+# certificate exists and covers those names, and that METRICS_TOKEN is set when the port is
+# reachable from the network.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,12 +33,12 @@ for var in JARVIS_PORT DOCKER_JARVIS_PORT; do
 done
 
 export JARVIS_API_PORT=$((JARVIS_PORT + 1))
-export DOCKER_JARVIS_API_PORT=$((DOCKER_JARVIS_PORT + 1))
 
 # HTTPS certificate served by the web container (made by bin/cert)
 export JARVIS_CERTS="${JARVIS_CERTS:-$ROOT/certs}"
 export JARVIS_BIND_ADDRESS="${JARVIS_BIND_ADDRESS:-127.0.0.1}"
 export JARVIS_HOSTS="${JARVIS_HOSTS:-jarvis.local localhost 127.0.0.1}"
+export JARVIS_API_HOST="${JARVIS_API_HOST:-api.jarvis.local}"
 
 if [[ "${1:-}" == "up" ]]; then
   for file in jarvis.crt jarvis.key; do
@@ -48,15 +50,15 @@ if [[ "${1:-}" == "up" ]]; then
 
   # Names Rails answers to but the certificate doesn't cover would get a browser warning
   san="$(openssl x509 -in "$JARVIS_CERTS/jarvis.crt" -noout -text | grep -A1 'Subject Alternative Name' | tail -1)"
-  for host in $JARVIS_HOSTS; do
+  for host in $JARVIS_HOSTS $JARVIS_API_HOST; do
     if [[ ! ", $san," =~ [:\ ]"$host," ]]; then
-      echo "Warning: $host (JARVIS_HOSTS) isn't on the certificate; re-run bin/cert" >&2
+      echo "Warning: $host (JARVIS_HOSTS/JARVIS_API_HOST) isn't on the certificate; re-run bin/cert" >&2
     fi
   done
 
   # /metrics has no login; on the network it must require a token
   if [[ "$JARVIS_BIND_ADDRESS" != "127.0.0.1" && -z "${METRICS_TOKEN:-}" ]]; then
-    echo "JARVIS_BIND_ADDRESS=$JARVIS_BIND_ADDRESS makes the backend reachable from the network;" >&2
+    echo "JARVIS_BIND_ADDRESS=$JARVIS_BIND_ADDRESS makes Jarvis reachable from the network;" >&2
     echo "set METRICS_TOKEN in .env to protect /metrics (generate one with: openssl rand -hex 32)" >&2
     exit 1
   fi

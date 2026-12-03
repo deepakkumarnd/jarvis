@@ -1,7 +1,7 @@
 #!/bin/bash
 # Issues the HTTPS certificate for the Docker production setup (compose.yaml) from your local
 # mkcert certificate authority. nginx in the web container serves it.
-# Usage: bin/cert            (names: JARVIS_HOSTS from .env, plus ::1)
+# Usage: bin/cert            (names: JARVIS_HOSTS and JARVIS_API_HOST from .env, plus ::1)
 #        SERVER_NAMES="jarvis.local 192.168.1.48" bin/cert
 #
 # Writes jarvis.crt and jarvis.key to JARVIS_CERTS (default: certs/ in the repo, gitignored).
@@ -20,7 +20,7 @@ if [[ -f .env ]]; then
 fi
 
 CERTS="${JARVIS_CERTS:-$ROOT/certs}"
-SERVER_NAMES="${SERVER_NAMES:-${JARVIS_HOSTS:-jarvis.local localhost 127.0.0.1} ::1}"
+SERVER_NAMES="${SERVER_NAMES:-${JARVIS_HOSTS:-jarvis.local localhost 127.0.0.1} ${JARVIS_API_HOST:-api.jarvis.local} ::1}"
 
 if ! command -v mkcert >/dev/null; then
   echo "mkcert isn't installed: brew install mkcert nss" >&2

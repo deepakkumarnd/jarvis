@@ -4,9 +4,9 @@ require "prometheus/client/formats/text"
 # from this process, plus Solid Queue metrics read from the queue database (QueueMetrics).
 #
 # With the systemd setup nginx doesn't proxy /metrics, so only a scraper on the same host can
-# reach Puma on 127.0.0.1. With Docker it's on the backend port (801, HTTPS through nginx), which
-# may be open to the network. Setting METRICS_TOKEN requires "Authorization: Bearer <token>"
-# (Prometheus' `authorization` scrape option); bin/compose insists on it when 801 is on the network.
+# reach Puma on 127.0.0.1. With Docker it's at https://api.jarvis.local:800/metrics (through nginx),
+# which may be open to the network. Setting METRICS_TOKEN requires "Authorization: Bearer <token>"
+# (Prometheus' `authorization` scrape option); bin/compose insists on it when the port is on the network.
 class MetricsController < ActionController::API
   include ActionController::HttpAuthentication::Token::ControllerMethods
 
